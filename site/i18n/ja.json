@@ -115,5 +115,8 @@
   "video_close": "動画を閉じる",
   "video_english": "動画は英語版です。",
   "footer_credits": "デモ用のジャケットと楽曲：Shaloza, Art Flower, HoliznaCC0, Kimiko Ishizaka, Ondrosik（CC0 1.0、Free Music Archive）。動画の音楽：soundoffreedom「UK Garage Bounce」（Pixabay Content License）。 Omega Player ザ・ムービー: “Games Music”, Grigoriy Nuzhny (Mixkit Stock Music Free License).",
-  "footer_social": "Omega Player をフォロー"
+  "footer_social": "Omega Player をフォロー",
+  "apk_link": "APK をダウンロード（GitHub）",
+  "apk_note": "Play を使わずにインストールする場合。自動更新はありません。Android Auto では、開発者向け設定で提供元不明のアプリを有効にするまで表示されません。",
+  "apk_cert": "Play と同じ署名 — 証明書の SHA-256："
 }

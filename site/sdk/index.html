@@ -31,7 +31,7 @@
   .doc ul.dots li { position: relative; padding-inline-start: 1.4rem; margin: .5rem 0; }
   .doc ul.dots li::before { content: ""; position: absolute; inset-inline-start: 0; top: .65em; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
   .grid3 { display: grid; gap: 16px; margin-top: 2rem; }
-  @media (min-width: 760px) { .grid3 { grid-template-columns: repeat(3, 1fr); } }
+  @media (min-width: 760px) { .grid3 { grid-template-columns: repeat(2, 1fr); } }
   .grid3 .card h3 { margin-top: .4rem; font-size: 1.3rem; }
   .files { width: 100%; border-collapse: collapse; margin-top: 1rem; font-size: .95rem; }
   .files th, .files td { text-align: start; padding: .7rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; }
@@ -67,6 +67,7 @@
     <article class="card"><h3>A search source</h3><p>Search results in the Search tab, plus the stream and download behind each result. One source at a time, picked by the user.</p></article>
     <article class="card"><h3>Music recognition</h3><p>The app records a few seconds from the microphone when the user presses the button and hands the raw audio to the extension, which does everything after that.</p></article>
     <article class="card"><h3>Settings pages</h3><p>Text fields, secrets, choices, switches, buttons and lists, drawn by the app inside a fixed frame that names the extension.</p></article>
+    <article class="card"><h3>Synced lyrics</h3><p>Lyrics for the player and karaoke, word by word or line by line. The app judges each result on its own, by duration, title and artist, before showing or applying it.</p></article>
   </div>
   <p>Several extensions can be enabled at once. Capabilities are detected from the functions a module actually defines, not from what its manifest claims.</p>
 

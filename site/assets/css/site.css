@@ -691,3 +691,8 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .badge-play:hover { transform: translateY(-2px); }
 .badge-play:focus-visible { outline: 3px solid #00e5cc; outline-offset: 2px; border-radius: 8px; }
 @media (prefers-reduced-motion: reduce) { .badge-play { transition: none; } .badge-play:hover { transform: none; } }
+
+/* Lien APK : secondaire, sous le badge Play de fin de page */
+.apk { margin: 2rem auto 0; max-width: 34rem; }
+.apk__note { margin: .6rem 0 0; font: 500 .78rem/1.5 var(--mono); color: var(--text-3); }
+.apk__note code { overflow-wrap: anywhere; word-break: break-all; }

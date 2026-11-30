@@ -115,5 +115,8 @@
   "video_close": "关闭视频",
   "video_english": "视频为英文版。",
   "footer_credits": "演示用封面和曲目：Shaloza, Art Flower, HoliznaCC0, Kimiko Ishizaka, Ondrosik（CC0 1.0，Free Music Archive）。视频音乐：soundoffreedom 的《UK Garage Bounce》（Pixabay Content License）。 Omega Player 大电影: “Games Music”, Grigoriy Nuzhny (Mixkit Stock Music Free License).",
-  "footer_social": "关注 Omega Player"
+  "footer_social": "关注 Omega Player",
+  "apk_link": "下载 APK（GitHub）",
+  "apk_note": "用于不通过 Play 安装。不会自动更新；在 Android Auto 的开发者设置中启用未知来源后才会显示。",
+  "apk_cert": "与 Play 版签名相同 — 证书 SHA-256："
 }

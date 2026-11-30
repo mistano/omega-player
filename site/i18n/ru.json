@@ -115,5 +115,8 @@
   "video_close": "Закрыть видео",
   "video_english": "Видео на английском языке.",
   "footer_credits": "Демонстрационные обложки и треки: Shaloza, Art Flower, HoliznaCC0, Kimiko Ishizaka, Ondrosik (CC0 1.0, Free Music Archive). Музыка в видео: «UK Garage Bounce», soundoffreedom (Pixabay Content License). Omega Player: фильм: “Games Music”, Grigoriy Nuzhny (Mixkit Stock Music Free License).",
-  "footer_social": "Следить за Omega Player"
+  "footer_social": "Следить за Omega Player",
+  "apk_link": "Скачать APK (GitHub)",
+  "apk_note": "Для установки без Play. Без автоматических обновлений, а Android Auto покажет приложение только после включения неизвестных источников в настройках для разработчиков.",
+  "apk_cert": "Та же подпись, что и в Play — SHA-256 сертификата:"
 }

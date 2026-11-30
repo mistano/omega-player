@@ -1,6 +1,89 @@
 {
   "versions": [
     {
+      "version": "1.2",
+      "date": "2026-11-30",
+      "points": {
+        "fr": [
+          "Paroles synchronisées dans le lecteur et mode karaoké, grâce à une extension de paroles.",
+          "Paroles de toute la bibliothèque en un seul lot, annulable.",
+          "Paroles enregistrées dans un .lrc ou dans les tags du fichier.",
+          "Les fichiers illisibles sont listés : supprimez-les ou retrouvez-les.",
+          "Animations de thème plus fluides."
+        ],
+        "en": [
+          "Synced lyrics in the player and a karaoke mode, through a lyrics extension.",
+          "Lyrics for your whole library in one batch, which you can undo.",
+          "Lyrics saved to a .lrc file or into the file's tags.",
+          "Unreadable files are listed: delete them or find them again.",
+          "Smoother theme animations."
+        ],
+        "de": [
+          "Synchronisierte Songtexte im Player und ein Karaoke-Modus, über eine Songtext-Erweiterung.",
+          "Songtexte für die ganze Bibliothek in einem Durchgang, rückgängig machbar.",
+          "Songtexte als .lrc-Datei oder in den Tags der Datei gespeichert.",
+          "Unlesbare Dateien werden aufgelistet: löschen oder neu suchen.",
+          "Flüssigere Theme-Animationen."
+        ],
+        "es": [
+          "Letras sincronizadas en el reproductor y modo karaoke, mediante una extensión de letras.",
+          "Letras de toda la biblioteca en un solo lote, que se puede deshacer.",
+          "Letras guardadas en un .lrc o en las etiquetas del archivo.",
+          "Los archivos ilegibles aparecen en una lista: bórralos o búscalos de nuevo.",
+          "Animaciones de tema más fluidas."
+        ],
+        "it": [
+          "Testi sincronizzati nel lettore e modalità karaoke, tramite un'estensione per i testi.",
+          "Testi di tutta la libreria in un solo lotto, annullabile.",
+          "Testi salvati in un file .lrc o nei tag del file.",
+          "I file illeggibili vengono elencati: eliminali o cercali di nuovo.",
+          "Animazioni dei temi più fluide."
+        ],
+        "pt": [
+          "Letras sincronizadas no leitor e modo karaoke, através de uma extensão de letras.",
+          "Letras de toda a biblioteca num só lote, que pode ser anulado.",
+          "Letras guardadas num .lrc ou nas etiquetas do ficheiro.",
+          "Os ficheiros ilegíveis são listados: elimine-os ou procure-os de novo.",
+          "Animações de tema mais fluidas."
+        ],
+        "ru": [
+          "Синхронизированные тексты в плеере и режим караоке через расширение для текстов.",
+          "Тексты для всей библиотеки одним пакетом, который можно отменить.",
+          "Тексты сохраняются в файл .lrc или в теги файла.",
+          "Нечитаемые файлы собраны в список: удалите их или найдите заново.",
+          "Более плавные анимации тем."
+        ],
+        "ja": [
+          "プレーヤーで同期歌詞とカラオケモード（歌詞拡張機能を使用）。",
+          "ライブラリ全体の歌詞を一括取得、取り消しも可能。",
+          "歌詞を .lrc ファイルまたはファイルのタグに保存。",
+          "読み込めないファイルを一覧表示：削除または再検索。",
+          "テーマのアニメーションがより滑らかに。"
+        ],
+        "ko": [
+          "플레이어의 싱크 가사와 노래방 모드(가사 확장 기능 사용).",
+          "라이브러리 전체 가사를 한 번에 가져오기, 되돌리기 가능.",
+          "가사를 .lrc 파일이나 파일 태그에 저장.",
+          "읽을 수 없는 파일 목록: 삭제하거나 다시 찾기.",
+          "더 부드러운 테마 애니메이션."
+        ],
+        "zh": [
+          "播放器中的同步歌词和卡拉 OK 模式（通过歌词扩展）。",
+          "一次为整个音乐库获取歌词，可撤销。",
+          "歌词保存为 .lrc 文件或写入文件标签。",
+          "列出无法读取的文件：删除或重新查找。",
+          "主题动画更流畅。"
+        ],
+        "ar": [
+          "كلمات متزامنة في المشغّل ووضع الكاريوكي، عبر إضافة للكلمات.",
+          "كلمات المكتبة كلها دفعة واحدة، مع إمكانية التراجع.",
+          "حفظ الكلمات في ملف ‎.lrc أو في وسوم الملف.",
+          "تُعرض الملفات غير المقروءة: احذفها أو ابحث عنها من جديد.",
+          "حركات سمات أكثر سلاسة."
+        ]
+      }
+    },
+    {
       "version": "1.0",
       "date": "2026-11-20",
       "points": {
