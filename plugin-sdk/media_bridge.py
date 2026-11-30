@@ -26,6 +26,11 @@ modules internes de même nom se masquent.
 
 Aucune exception ne sort du pont : une erreur devient
 {"error": "extension_error", "message": "<Type>: <message>"}, sans trace complète.
+La recherche existe aussi en flux (search_flux / search_flux_suivant /
+search_flux_annuler) : l'extension qui définit search_async() émet ses résultats
+par lots, les autres sont servies par search() en un seul lot. Aucun objet Java
+ne traverse : Java vient chercher les lots, en chaînes JSON.
+
 Les erreurs de pages() et action() sont des codes seuls (action_refusee,
 pages_invalides, valeur_invalide...) : le texte se compose côté Java, traduit.
 JSON strict partout : NaN et infini sont refusés (_dumps).
@@ -35,6 +40,9 @@ import sys
 import os
 import json
 import shutil
+import threading
+import queue
+import itertools
 import importlib.util
 
 # Pas de .pyc écrits à côté du code : __pycache__ est hors de l'empreinte, un .pyc
@@ -312,8 +320,8 @@ _ARTICLES_MAX = 200
 # pages() elle-même. Les noms en « _ » (fonctions internes) sont refusés aussi.
 # Même liste dans PagesExtension.ACTIONS_RESERVEES.
 _NOMS_RESERVES = frozenset((
-    "reglage", "data_dir", "extension_id", "search", "stream_info", "fetch_audio",
-    "related", "playlist_meta", "fetch_playlist", "recognize", "pages",
+    "reglage", "data_dir", "extension_id", "search", "search_async", "stream_info",
+    "fetch_audio", "related", "playlist_meta", "fetch_playlist", "recognize", "pages",
 ))
 
 # String.trim() de Java : retire les caractères <= U+0020, rien d'autre.
@@ -618,3 +626,249 @@ def recognize(pcm: bytes, sample_rate: int, ext=None) -> str:
         return _normaliser(fn(pcm, sample_rate), alias=False)
     except BaseException as e:
         return _erreur_extension(_decrire(e))
+
+
+# ── Recherche en flux ─────────────────────────────────────────
+# Contrat étendu, optionnel et détecté (jamais déclaré) :
+#     search_async(query, max_results, offset, emit) -> str JSON
+#         {"nextOffset"?, "hasMore"?, "error"?}
+# L'extension appelle emit(json) avec {"results": [...]} chaque fois qu'elle a de
+# nouveaux résultats. emit renvoie False dès que l'app a abandonné la recherche
+# (nouvelle requête, écran fermé) : l'extension doit alors s'arrêter au plus tôt.
+#
+# Sens du trafic : Java ne passe aucun objet à Python. search_flux() lance la
+# recherche sur un fil Python et rend un jeton ; Java tire les lots avec
+# search_flux_suivant() et coupe avec search_flux_annuler(). Un rappel Java
+# passé à l'extension (même enveloppé dans une fermeture) lui donnerait un
+# objet Java, donc la réflexion : c'est la porte que proguard-rules.pro dit
+# fermée. Ici, que des chaînes.
+#
+# Une extension sans search_async est servie par search() : un seul lot, puis la
+# fin avec les nextOffset / hasMore de sa page.
+
+_flux = {}                     # jeton -> _Flux
+_flux_verrou = threading.Lock()
+_flux_jetons = itertools.count(1)
+
+
+class _Flux:
+    def __init__(self):
+        self.file = queue.Queue()
+        self.abandon = threading.Event()   # posé par l'app, ou à la fin de la recherche
+        self.verrou = threading.Lock()
+
+    def emettre(self, charge):
+        """L'emit que voit l'extension : True tant que l'app écoute, jamais d'exception."""
+        try:
+            if self.abandon.is_set():
+                return False
+            texte = _lot(charge)
+            with self.verrou:
+                if self.abandon.is_set():
+                    return False
+                if texte is not None:
+                    self.file.put((False, texte))
+            return True
+        except BaseException:  # rien ne remonte vers l'extension
+            return not self.abandon.is_set()
+
+    def finir(self, evenement):
+        with self.verrou:
+            self.abandon.set()
+            self.file.put((True, evenement))
+
+
+def _lot(charge):
+    """{"results": [...]} normalisé (alias compris), ou None si ce n'en est pas un.
+
+    Une liste nue est acceptée comme liste de résultats. Une charge illisible,
+    vide ou non représentable en JSON est ignorée sans couper le flux."""
+    if isinstance(charge, (str, bytes, bytearray)):
+        try:
+            charge = json.loads(charge)
+        except ValueError:
+            return None
+    if isinstance(charge, list):
+        charge = {"results": charge}
+    if not isinstance(charge, dict) or not isinstance(charge.get("results"), list):
+        return None
+    if not charge["results"]:
+        return None
+    _aliaser(charge)
+    try:
+        return _dumps({"results": charge["results"]})
+    except (NonRepresentableEnJson, TypeError, ValueError):
+        return None
+
+
+def _fin(retour):
+    """L'événement de fin d'après le retour de search_async / search (chaîne ou dict)."""
+    data = retour
+    if isinstance(retour, (str, bytes, bytearray)):
+        try:
+            data = json.loads(retour)
+        except ValueError:
+            return _dumps({"fin": True, "error": "extension_error",
+                           "message": "ValueError: the search did not return valid JSON"})
+    if not isinstance(data, dict):
+        data = {}
+    fin = {"fin": True}
+    if "error" in data:
+        fin["error"] = str(data["error"])
+        if isinstance(data.get("message"), str):
+            fin["message"] = data["message"]
+    nxt = data.get("nextOffset")
+    if isinstance(nxt, int) and not isinstance(nxt, bool):
+        fin["nextOffset"] = nxt
+    if isinstance(data.get("hasMore"), bool):
+        fin["hasMore"] = data["hasMore"]
+    return _dumps(fin)
+
+
+def _derouler(module, flux, query, max_results, offset):
+    try:
+        fn = getattr(module, "search_async", None)
+        if callable(fn):
+            retour = fn(query, max_results, offset, flux.emettre)
+        else:
+            retour = _normaliser(module.search(query, max_results, offset))
+            try:
+                page = json.loads(retour) if isinstance(retour, str) else None
+            except ValueError:
+                page = None
+            if not isinstance(page, dict):
+                # Comme l'ancien chemin, où Java refusait ce qui n'est pas un objet JSON.
+                raise ValueError("search() did not return a JSON object")
+            if "error" not in page:
+                flux.emettre({"results": page.get("results") or page.get("items") or []})
+        evenement = _fin(retour)
+    except BaseException as e:  # SystemExit d'une extension compris : rien ne sort
+        evenement = _dumps({"fin": True, "error": "extension_error", "message": _decrire(e)})
+    flux.finir(evenement)
+
+
+def search_flux(query: str, max_results: int = 20, offset: int = 0, ext=None) -> str:
+    """Lance la recherche en flux ; {"jeton": n} ou une erreur, comme search()."""
+    ext_id = str(ext) if ext else _source
+    if not ext_id:
+        return _no_plugin()
+    module = _extensions.get(ext_id)
+    if module is None:
+        return _absente(ext_id)
+    if (not callable(getattr(module, "search_async", None))
+            and not callable(getattr(module, "search", None))):
+        return _dumps({"error": "unsupported", "message": "This extension cannot search."})
+    flux = _Flux()
+    with _flux_verrou:
+        jeton = next(_flux_jetons)
+        _flux[jeton] = flux
+    try:
+        threading.Thread(target=_derouler, name="flux-recherche-%d" % jeton, daemon=True,
+                         args=(module, flux, query, int(max_results), int(offset))).start()
+    except BaseException as e:
+        with _flux_verrou:
+            _flux.pop(jeton, None)
+        return _erreur_extension(_decrire(e))
+    return _dumps({"jeton": jeton})
+
+
+def search_flux_suivant(jeton, attente: float = 0.25) -> str:
+    """Le prochain événement : {"results": [...]}, {"fin": true, ...} ou {"attente": true}.
+
+    Bloque au plus `attente` secondes (le GIL est rendu pendant l'attente). Après
+    la fin, le jeton est oublié ; un jeton inconnu rend une fin en erreur."""
+    with _flux_verrou:
+        flux = _flux.get(int(jeton))
+    if flux is None:
+        return _dumps({"fin": True, "error": "flux_inconnu"})
+    try:
+        est_fin, evenement = flux.file.get(timeout=max(0.0, float(attente)))
+    except queue.Empty:
+        return _dumps({"attente": True})
+    if est_fin:
+        with _flux_verrou:
+            _flux.pop(int(jeton), None)
+    return evenement
+
+
+def search_flux_annuler(jeton) -> str:
+    """L'app abandonne : emit rend False dès maintenant, les lots en attente sont jetés."""
+    with _flux_verrou:
+        flux = _flux.pop(int(jeton), None)
+    if flux is not None:
+        flux.abandon.set()
+    return _ok()
+
+
+# ── Paroles ───────────────────────────────────────────────────
+# Contrat optionnel et détecté (jamais déclaré) : une extension qui définit à la
+# fois lyrics_search() et lyrics_get() sait chercher des paroles. L'app juge
+# elle-même la pertinence des résultats (durée, titre, artiste) ; le "score" et
+# les "reasons" de l'extension ne sont que son avis, affiché à part.
+#   lyrics_search(title, artist, duration_s, query=None, max_results=10)
+#       -> {"results": [{"id", "source", "kind": "word"|"line"|"plain",
+#                        "duration_s"?, "title"?, "artist"?, "preview"?: [..],
+#                        "score"?: 0..1, "reasons"?: [..]}]}
+#   lyrics_get(id)
+#       -> {"source"?, "lines": [{"t": ms, "end"?: ms, "text",
+#                                 "words"?: [{"t": ms, "end": ms, "text"}]}]}
+#          ou {"source"?, "plain": "texte"}
+# Sans `ext` : la source si elle sait, sinon la première extension (par id) qui sait.
+
+_capacites_media = _capacites
+
+
+def _capacites(module):
+    d = _capacites_media(module)
+    d["lyrics"] = (callable(getattr(module, "lyrics_search", None))
+                   and callable(getattr(module, "lyrics_get", None)))
+    return d
+
+
+# Jamais appelables depuis une page, comme le reste du contrat média.
+# Mêmes noms ajoutés à PagesExtension.ACTIONS_RESERVEES.
+_NOMS_RESERVES = _NOMS_RESERVES | frozenset(("lyrics_search", "lyrics_get"))
+
+
+def _ext_paroles(ext):
+    if ext:
+        return str(ext)
+    for ext_id in ([_source] if _source else []) + sorted(_extensions):
+        module = _extensions.get(ext_id)
+        if module is not None and _capacites(module)["lyrics"]:
+            return ext_id
+    return None
+
+
+def _appeler_paroles(nom, args, ext):
+    ext_id = _ext_paroles(ext)
+    if not ext_id:
+        return _dumps({
+            "error": "no_plugin",
+            "message": "No loaded extension can search for lyrics."
+        })
+    module = _extensions.get(ext_id)
+    if module is None:
+        return _absente(ext_id)
+    if not _capacites(module)["lyrics"]:
+        return _dumps({
+            "error": "unsupported",
+            "message": "This extension does not provide lyrics."
+        })
+    try:
+        return _normaliser(getattr(module, nom)(*args), alias=False)
+    except BaseException as e:
+        return _erreur_extension(_decrire(e))
+
+
+def lyrics_search(title: str, artist: str, duration_s=None, query=None,
+                  max_results: int = 10, ext=None) -> str:
+    # L'app passe 0 quand elle ne connait pas la duree : l'extension recoit None.
+    if not duration_s or duration_s <= 0:
+        duration_s = None
+    return _appeler_paroles("lyrics_search",
+                            (title, artist, duration_s, query, max_results), ext)
+
+
+def lyrics_get(lyrics_id, ext=None) -> str:
+    return _appeler_paroles("lyrics_get", (lyrics_id,), ext)

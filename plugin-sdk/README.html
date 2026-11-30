@@ -100,6 +100,7 @@ works as shipped: import it unchanged first, search for “garden”, open its p
     <li><a href="#errors">Errors</a></li>
     <li><a href="#capabilities">Capabilities</a></li>
     <li><a href="#recognition">Music recognition</a></li>
+    <li><a href="#lyrics">Synced lyrics</a></li>
     <li><a href="#pages">Pages and actions</a></li>
     <li><a href="#glossary">Glossary of contract keys</a></li>
     <li><a href="#mistakes">Common mistakes</a></li>
@@ -244,9 +245,11 @@ files/plugins/&lt;id&gt;/data/reglages.json   values of your settings pages, wri
   <tr><td><code>stream_info</code></td><td><code>stream_info(url)</code></td><td>required with <code>search</code></td></tr>
   <tr><td><code>fetch_audio</code></td><td><code>fetch_audio(url, out_dir)</code></td><td>required with <code>search</code></td></tr>
   <tr><td><code>playlist_meta</code></td><td><code>playlist_meta(url, max_items=200)</code></td><td>required with <code>search</code></td></tr>
+  <tr><td><code>search_async</code></td><td><code>search_async(query, max_results, offset, emit)</code></td><td><em class="opt">optional</em>, streamed search, see <a href="#streamed">below</a></td></tr>
   <tr><td><code>related</code></td><td><code>related(source_id, max_results=10)</code></td><td><em class="opt">optional</em> (not called by the app today)</td></tr>
   <tr><td><code>fetch_playlist</code></td><td><code>fetch_playlist(url, out_dir, max_items=200)</code></td><td><em class="opt">optional</em> (not called by the app today)</td></tr>
   <tr><td><code>recognize</code></td><td><code>recognize(pcm, sample_rate)</code></td><td><em class="opt">optional</em>, see <a href="#recognition">§ 8</a></td></tr>
+  <tr><td><code>lyrics_search</code> + <code>lyrics_get</code></td><td><code>lyrics_search(title, artist, duration_s, query=None, max_results=10)</code>, <code>lyrics_get(id)</code></td><td><em class="opt">optional</em>, both or neither, see <a href="#lyrics">§ 8b</a></td></tr>
   <tr><td><code>pages</code></td><td><code>pages()</code></td><td><em class="opt">optional</em>, see <a href="#pages">§ 9</a></td></tr>
 </table></div>
 
@@ -284,7 +287,8 @@ files/plugins/&lt;id&gt;/data/reglages.json   values of your settings pages, wri
 
 <h3>Return values</h3>
 
-<pre><code>search         {"results": [track], "offset": int, "total_fetched": int}
+<pre><code>search         {"results": [track], "nextOffset"?: int, "hasMore"?: bool}
+search_async   {"nextOffset"?: int, "hasMore"?: bool}     (results go through emit)
 stream_info    track
                | {"_type": "playlist", "id", "title", "artist", "trackCount", "results": [track]}
 playlist_meta  {"id", "title", "artist", "trackCount", "results": [track]}
@@ -297,6 +301,12 @@ fetch_playlist {"playlistTitle": str, "results": [fetch_audio result],
 <ul>
   <li>
     <code>search</code>: honour <code>offset</code>; the app asks for the next page with it.
+    <code>nextOffset</code> and <code>hasMore</code> are optional. Without them the app asks for
+    <code>offset + len(results)</code> next and offers “Load more” only after a full page
+    (<code>max_results</code> results). Send them as soon as a page can come back shorter
+    without being the last one (you deduplicate or filter): <code>nextOffset</code> is the raw
+    index to ask for next, <code>hasMore</code> says whether anything is left. A
+    <code>nextOffset</code> that does not move forward ends the list.
   </li>
   <li>
     <code>fetch_audio</code>: <code>filePath</code> must be an absolute path to a complete file
@@ -305,6 +315,64 @@ fetch_playlist {"playlistTitle": str, "results": [fetch_audio result],
     <code>format</code> (<code>"m4a"</code>, <code>"mp3"</code>…) is informational and not read
     by the app; older templates called it <code>ext</code>, which is ignored just the same.
     Prefer m4a, mp3, flac or opus.
+  </li>
+</ul>
+
+<h3 id="streamed">Streamed search: <code>search_async</code></h3>
+
+<p>
+  <code>search</code> is the simple contract: one page, returned at once. If resolving each
+  result takes time (one network call per track, say), define <code>search_async</code> as
+  well: the search screen then shows each result as soon as you have it instead of waiting for
+  the whole page. It is detected like every capability; without it the screen calls
+  <code>search</code> and shows the page in one go.
+</p>
+
+<pre><code>def search_async(query, max_results, offset, emit):
+    for track in resolve_one_by_one(query, max_results, offset):
+        if not emit({"results": [track]}):
+            return {}                      # the app gave up: stop now
+    return {"nextOffset": next_raw_index, "hasMore": more_left}</code></pre>
+
+<ul>
+  <li>
+    <strong><code>emit(batch)</code></strong> takes <code>{"results": [track, …]}</code>, as a
+    dict or a JSON string: one track or several, as often as you like. Batches appear in the
+    order you emit them, appended to the list, so emit in the order you want them shown. An
+    empty or malformed batch is ignored. The same legacy aliases apply.
+  </li>
+  <li>
+    <strong><code>emit</code> returns <code>False</code></strong> once the app has given up on
+    this search: a new query, the screen closed. Stop as soon as possible: cancel pending work,
+    submit nothing new, return. After your function has returned, <code>emit</code> returns
+    <code>False</code> too, and whatever it receives is dropped. The app cannot stop Python
+    code: an extension that ignores the <code>False</code> keeps its thread, and its network
+    calls, running for nothing until it returns.
+  </li>
+  <li>
+    <strong>Silence limit</strong>: if neither a batch nor the end arrives for 30 seconds, the
+    app gives up on the search, shows an error and <code>emit</code> starts returning
+    <code>False</code>. Each batch restarts the count, so a slow search that emits as it goes is
+    fine.
+  </li>
+  <li>
+    <strong><code>emit</code> never raises.</strong> Call it from your own thread or from worker
+    threads; both are safe.
+  </li>
+  <li>
+    <strong>Threads</strong>: <code>search_async</code> runs on a thread of its own, never on
+    the app's interface thread. Blocking network calls are fine.
+  </li>
+  <li>
+    <strong>Return</strong> what <code>search</code> would, minus the results:
+    <code>nextOffset</code> and <code>hasMore</code>, same meaning. On failure return
+    <code>{"error": "…"}</code> or raise: the batches already emitted stay on screen and the
+    user can retry with “Load more”. Retrying asks for the same <code>offset</code> again; the app
+    drops results it already shows (same <code>sourceId</code>).
+  </li>
+  <li>
+    <strong><code>search</code> stays required.</strong> Android Auto, the watch and the
+    automatic queue call it, and only it.
   </li>
 </ul>
 
@@ -419,6 +487,62 @@ samples = np.frombuffer(pcm, dtype="&lt;i2")</code></pre>
   </p>
 </div>
 
+<h2 id="lyrics">8b. Synced lyrics</h2>
+
+<p>
+  Define <strong>both</strong> <code>lyrics_search</code> and <code>lyrics_get</code> and the
+  player's “Search for lyrics” button can use your extension. Any enabled extension may answer,
+  not only the search source; the app calls it with <code>ext=</code> your id, off the main
+  thread, with a time limit. One without the other is no capability at all.
+</p>
+
+<pre><code>def lyrics_search(title, artist, duration_s, query=None, max_results=10):
+    # duration_s: float seconds, or None when unknown
+    # query: what the user typed, or None for the first, automatic search
+    return {"results": [{
+        "id": "abc",               # required, passed back to lyrics_get()
+        "source": "My service",    # shown to the user
+        "kind": "word",            # "word" | "line" | "plain"
+        "duration_s": 211.4,       # length of the recording the timing was made on
+        "title": "…", "artist": "…",
+        "preview": ["first line", "second line"],   # at most 3 lines are shown
+        "score": 0.8,              # 0..1, your opinion
+        "reasons": ["same album"], # at most 3, your opinion
+    }]}
+
+def lyrics_get(lyrics_id):
+    return {"source": "My service",
+            "lines": [{"t": 12000, "end": 15800, "text": "a whole line",
+                       "words": [{"t": 12000, "end": 12400, "text": "a"}, …]}]}
+    # or, untimed: {"source": "My service", "plain": "text
+with line breaks"}</code></pre>
+
+<ul>
+  <li>Times are <strong>milliseconds</strong> from the start of the track. <code>end</code> and
+    <code>words</code> are optional; the app sorts lines, closes a line without
+    <code>end</code> at the next one, and clamps each word inside its line.</li>
+  <li><strong>The app judges relevance itself.</strong> It compares the duration
+    (≤ 3 s apart: “Good match”; up to 20 s: “Check it”; beyond: flagged), the title and the
+    artist, and sorts on that. Your <code>score</code> and <code>reasons</code> are shown apart,
+    as your opinion, and only break ties. Give <code>duration_s</code> whenever you can: lyrics
+    timed on another edit of the song drift out of sync.</li>
+  <li><strong>Bulk lyrics.</strong> The user can fetch lyrics for a whole library in one batch.
+    The app then applies a candidate on its own only when both durations are known and within
+    3 s, and when your result’s <code>title</code> and <code>artist</code> match the track. If
+    you echo the request back as the candidate’s title and artist, that check is always true:
+    filter out wrong titles and artists yourself before returning them. Without
+    <code>duration_s</code>, nothing is ever applied automatically.</li>
+  <li><strong>Drop placeholder texts at search time.</strong> Some services return a short
+    text instead of lyrics (“instrumental”, “no lyrics yet”). The app knows no service and
+    cannot tell such a text from a real lyric: leave those candidates out of
+    <code>lyrics_search</code>. A <code>lyrics_get</code> that comes back empty lets the batch
+    try the next candidate; any other error stops it for that track.</li>
+  <li>The user previews a result before choosing it. The chosen lyrics are stored by the app;
+    your extension is not asked again for that track.</li>
+  <li>Answers above 256 KB, more than 50 results or 2000 lines are cut or refused. Return
+    <code>{"error": "readable message"}</code> rather than raising.</li>
+</ul>
+
 <h2 id="pages">9. Pages and actions</h2>
 
 <p>
@@ -493,7 +617,7 @@ def test_connection(reglages):
     <strong>Allow-list</strong>: <code>pages()</code> is read again at every call, and only the
     action of a button the app actually displays may run. Never a name starting with
     <code>_</code>, nor a reserved name: <code>reglage</code>, <code>data_dir</code>,
-    <code>extension_id</code>, <code>search</code>, <code>stream_info</code>,
+    <code>extension_id</code>, <code>search</code>, <code>search_async</code>, <code>stream_info</code>,
     <code>fetch_audio</code>, <code>related</code>, <code>playlist_meta</code>,
     <code>fetch_playlist</code>, <code>recognize</code>, <code>pages</code>. A button whose action
     would be refused is shown as “not supported”.
@@ -577,6 +701,8 @@ def test_connection(reglages):
   <tr><td>The microphone button says no recognition</td><td>No <code>def recognize</code> in the recognition extension, or it is disabled</td></tr>
   <tr><td>Recognition never finds anything</td><td><code>recognize</code> returns another shape than <code>{"title", "artist"}</code></td></tr>
   <tr><td>Page 2 of a search repeats page 1</td><td><code>offset</code> ignored</td></tr>
+  <tr><td>“Load more” disappears although more results exist</td><td>A page shorter than <code>max_results</code> without <code>"hasMore": true</code></td></tr>
+  <tr><td>Results keep arriving after a new search</td><td><code>search_async</code> ignores the <code>False</code> returned by <code>emit</code></td></tr>
   <tr><td>The download “works” but no track appears</td><td><code>filePath</code> points to a missing or half-written file</td></tr>
   <tr><td>A download fails with an unknown track</td><td><code>fetch_audio</code> only accepts URLs, not the <code>sourceId</code> it is given</td></tr>
   <tr><td>A switch shows off although the code treats it as on</td><td><code>defaut</code> missing on the page element</td></tr>

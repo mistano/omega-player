@@ -14,10 +14,13 @@
 #    fetch_audio(url, out_dir)
 #    playlist_meta(url, max_items=200)
 #  Optional:
+#    search_async(query, max_results, offset, emit)   streamed search, see below
 #    related(source_id, max_results=10)
 #    fetch_playlist(url, out_dir, max_items=200)
 #    recognize(pcm, sample_rate)         (see the end of this file)
 #    pages()                             (settings and free pages)
+#    lyrics_search(title, artist, duration_s, query=None, max_results=10)
+#    lyrics_get(id)                      synced lyrics, both or neither
 #
 #  Capabilities are DETECTED: the app checks callable(getattr(module, name)).
 #  Define a function and the capability exists; remove it and it is gone.
@@ -97,8 +100,8 @@ def _remember(query):
 
 # ── Search source ────────────────────────────────────────────────────────────
 
-def search(query, max_results=20, offset=0):
-    """{"results": [track], "offset": int, "total_fetched": int}"""
+def _matches(query):
+    """Every catalogue track matching the query and the saved settings."""
     q = (query or "").strip().lower()
     match_artist = reglage("match_artist", True)
     only_artist = (reglage("only_artist", "") or "").strip().lower()
@@ -115,8 +118,52 @@ def search(query, max_results=20, offset=0):
 
     if q:
         _remember(query.strip())
+    return found
+
+
+def search(query, max_results=20, offset=0):
+    """The simple contract: one page, returned at once.
+
+    {"results": [track], "nextOffset": int, "hasMore": bool}
+
+    nextOffset and hasMore are optional. Without them the app asks for
+    offset + len(results) next, and offers "Load more" only after a full page.
+    Send them as soon as your pages can come back shorter than max_results
+    (deduplication, filtering): nextOffset is the raw index to ask for next,
+    hasMore says whether there is anything left.
+    """
+    found = _matches(query)
     page = found[offset:offset + max_results]
-    return {"results": page, "offset": offset, "total_fetched": len(page)}
+    end = offset + len(page)
+    return {"results": page, "nextOffset": end, "hasMore": end < len(found)}
+
+
+def search_async(query, max_results, offset, emit):
+    """Optional streamed search. When it exists, the search screen uses it.
+
+    Call emit({"results": [track, ...]}) (a dict or a JSON string) every time
+    you have new results: one track or several. They appear at once, in the
+    order you emit them. emit() returns False when the app has given up on this
+    search (new query, screen closed): stop as soon as possible and return.
+    emit() never raises; a malformed or empty batch is ignored.
+
+    Return what search() would, minus the results:
+        {"nextOffset": int, "hasMore": bool}      both optional
+        {"error": "readable message"}             failure (batches already
+                                                  emitted stay on screen)
+
+    It runs on a thread of its own: blocking network calls are fine here. emit()
+    may be called from any thread. search() stays required: Android Auto, the
+    watch and the automatic queue use it.
+    """
+    found = _matches(query)
+    page = found[offset:offset + max_results]
+    for track in page:
+        # A real source would emit each result as soon as it is resolved.
+        if not emit({"results": [track]}):
+            return {}                    # abandoned: nobody is listening any more
+    end = offset + len(page)
+    return {"nextOffset": end, "hasMore": end < len(found)}
 
 
 def stream_info(url):
@@ -195,6 +242,84 @@ def clear_recent(reglages):
     return {"message": {"en": "Recent searches cleared.",
                         "fr": "Dernières recherches effacées."},
             "rafraichir": True}
+
+
+# =============================================================================
+#  OPTIONAL: lyrics_search() + lyrics_get() - synced lyrics
+# =============================================================================
+#  Define BOTH and the player's "Search for lyrics" button can use this
+#  extension (any enabled extension, not only the search source).
+#
+#  lyrics_search(title, artist, duration_s, query=None, max_results=10)
+#    title, artist   what the app knows about the track
+#    duration_s      track length in seconds (float), or None if unknown
+#    query           free text typed by the user, or None for the first search
+#    returns {"results": [{
+#        "id":         your key, passed back to lyrics_get()      (required)
+#        "source":     where it comes from, shown to the user
+#        "kind":       "word" | "line" | "plain"   (timed per word, per line, untimed)
+#        "duration_s": length of the recording these lyrics were timed on
+#        "title", "artist":  as your service knows them
+#        "preview":    up to 3 lines of text
+#        "score":      0..1, your own opinion   "reasons": short strings
+#    }]}
+#  The app judges relevance ITSELF (duration gap, title, artist) and shows your
+#  score and reasons apart, as your opinion. Give "duration_s" whenever you can:
+#  a lyric timed on another edit of the song drifts out of sync.
+#
+#  lyrics_get(id)
+#    returns {"source": "...", "lines": [{"t": ms, "end": ms, "text": "...",
+#             "words": [{"t": ms, "end": ms, "text": "..."}]}]}
+#    "end" and "words" are optional; or {"source": "...", "plain": "text"}.
+#    Times are milliseconds from the start of the track.
+#
+#  Both run off the main thread with a time limit. Return {"error": "..."}
+#  rather than raising. The demo below is offline and its lyrics are invented.
+
+_LYRICS = {
+    "demo-lyrics-1": {
+        "title": "Morning Lines", "artist": "The Placeholder Trio", "duration_s": 184.0,
+        "lines": [
+            (12000, ["Kettle ", "hums ", "a ", "borrowed ", "tune"]),
+            (16000, ["Window ", "paints ", "the ", "room ", "in ", "blue"]),
+            (21000, ["Every ", "line ", "a ", "placeholder"]),
+        ],
+    },
+}
+
+
+def lyrics_search(title, artist, duration_s=None, query=None, max_results=10):
+    wanted = (query or "%s %s" % (title, artist)).lower()
+    results = []
+    for lyrics_id, item in _LYRICS.items():
+        if item["title"].lower() not in wanted and item["artist"].lower() not in wanted:
+            continue
+        results.append({
+            "id": lyrics_id,
+            "source": "Demo lyrics",
+            "kind": "word",
+            "duration_s": item["duration_s"],
+            "title": item["title"],
+            "artist": item["artist"],
+            "preview": ["".join(words).strip() for _, words in item["lines"][:3]],
+            "reasons": ["offline demo"],
+        })
+    return {"results": results[:max_results]}
+
+
+def lyrics_get(lyrics_id):
+    item = _LYRICS.get(lyrics_id)
+    if item is None:
+        return {"error": "Unknown lyrics id."}
+    lines = []
+    for start, words in item["lines"]:
+        t, timed = start, []
+        for word in words:                 # 400 ms per word, for the demo
+            timed.append({"t": t, "end": t + 400, "text": word.strip()})
+            t += 400
+        lines.append({"t": start, "end": t, "text": "".join(words).strip(),
+                      "words": timed})
+    return {"source": "Demo lyrics", "lines": lines}
 
 
 # =============================================================================
